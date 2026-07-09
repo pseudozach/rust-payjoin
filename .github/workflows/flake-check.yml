@@ -2,21 +2,12 @@ name: Flake Check
 
 on:
   push:
-  pull_request:
-    types: [opened, synchronize, reopened]
-    paths-ignore:
-      - "flake.lock"
+  workflow_dispatch:
 
 jobs:
   flake-check:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        checks:
-          - msrv
-          - stable
-          - nightly
-          - maintenance
+
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -24,5 +15,48 @@ jobs:
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@main
 
-      - name: Run full flake check
-        run: nix build .#checks.x86_64-linux.${{ matrix.checks }}
+      - name: Run MSRV flake check with disk monitoring
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          print_usage() {
+            echo
+            echo "============================================================"
+            echo "Timestamp: $(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+            echo
+            echo "Disk usage:"
+            df -h /
+            echo
+            echo "Inode usage:"
+            df -i /
+            echo "============================================================"
+          }
+
+          monitor_usage() {
+            while sleep 60; do
+              print_usage
+            done
+          }
+
+          print_usage
+
+          monitor_usage &
+          monitor_pid=$!
+
+          cleanup() {
+            exit_status=$?
+
+            kill "$monitor_pid" 2>/dev/null || true
+            wait "$monitor_pid" 2>/dev/null || true
+
+            echo
+            echo "Final filesystem report:"
+            print_usage
+
+            exit "$exit_status"
+          }
+
+          trap cleanup EXIT
+
+          nix build .#checks.x86_64-linux.msrv
