@@ -1,12 +1,14 @@
-name: Flake Check
+name: Flake Check Disk Diagnostic
 
 on:
   push:
   workflow_dispatch:
 
 jobs:
-  flake-check:
+  msrv-diagnostic:
+    name: MSRV disk diagnostic
     runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     steps:
       - name: Checkout
@@ -15,30 +17,70 @@ jobs:
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@main
 
-      - name: Run MSRV flake check with disk monitoring
+      - name: Run MSRV check with filesystem monitoring
         shell: bash
         run: |
           set -Eeuo pipefail
+
+          print_environment() {
+            echo
+            echo "============================================================"
+            echo "Runner environment"
+            echo "Timestamp: $(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+            echo "Kernel: $(uname -a)"
+            echo "Nix: $(nix --version)"
+            echo "RUNNER_TEMP: ${RUNNER_TEMP}"
+            echo "GITHUB_WORKSPACE: ${GITHUB_WORKSPACE}"
+            echo
+            echo "Operating system:"
+            cat /etc/os-release
+            echo "============================================================"
+          }
 
           print_usage() {
             echo
             echo "============================================================"
             echo "Timestamp: $(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+
             echo
-            echo "Disk usage:"
-            df -h /
+            echo "Filesystem capacity:"
+            df -hT
+
             echo
-            echo "Inode usage:"
-            df -i /
+            echo "Filesystem inode usage:"
+            df -i
+
+            echo
+            echo "Important path mappings:"
+
+            for path in \
+              "/" \
+              "/tmp" \
+              "${RUNNER_TEMP}" \
+              "${GITHUB_WORKSPACE}" \
+              "/nix/store"
+            do
+              if [[ -e "$path" ]]; then
+                echo
+                echo "--- $path ---"
+                df -hT "$path"
+                df -i "$path"
+              else
+                echo
+                echo "--- $path does not exist ---"
+              fi
+            done
+
             echo "============================================================"
           }
 
           monitor_usage() {
-            while sleep 60; do
+            while sleep 30; do
               print_usage
             done
           }
 
+          print_environment
           print_usage
 
           monitor_usage &
@@ -46,6 +88,9 @@ jobs:
 
           cleanup() {
             exit_status=$?
+
+            # Prevent the explicit exit below from invoking this trap again.
+            trap - EXIT
 
             kill "$monitor_pid" 2>/dev/null || true
             wait "$monitor_pid" 2>/dev/null || true
